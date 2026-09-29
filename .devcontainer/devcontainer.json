@@ -1,11 +1,9 @@
 {
   "name": "AI-Powered Security Vulnerability Interpretation Assistant",
-  "dockerComposeFile": ["../docker-compose.yml"],
-  "service": "backend",
-  "workspaceFolder": "/app",
-  "shutdownAction": "stopCompose",
-
-  "initializeCommand": "cp -n .env.example .env 2>/dev/null || true",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {}
+  },
 
   "forwardPorts": [3000, 8000, 5432, 6379],
   "portsAttributes": {
@@ -27,15 +25,5 @@
     }
   },
 
-  "customizations": {
-    "vscode": {
-      "extensions": [
-        "ms-python.python",
-        "dbaeumer.vscode-eslint",
-        "esbenp.prettier-vscode"
-      ]
-    }
-  },
-
-  "postCreateCommand": "echo 'Reminder: open .env and set AI_PROVIDER + the matching API key (GEMINI_API_KEY is free - https://aistudio.google.com/apikey) before using the app.'"
+  "postCreateCommand": "cp -n .env.example .env 2>/dev/null; echo 'Reminder: open .env and set AI_PROVIDER + GEMINI_API_KEY / GROQ_API_KEY before running docker compose up --build.'"
 }
