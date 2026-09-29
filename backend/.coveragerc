@@ -1,0 +1,10 @@
+[run]
+source = app
+omit =
+    app/tasks/*
+    app/main.py
+
+[report]
+exclude_lines =
+    pragma: no cover
+    raise NotImplementedError
