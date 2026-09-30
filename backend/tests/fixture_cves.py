@@ -26,7 +26,7 @@ Two kinds of entries:
    recomputed) - so this file also doubles as a small set of known-answer
    regression cases for `app/services/cvss.py`.
 
-2. SYNTHETIC_CVES - nine fictional entries (CVE IDs in the reserved
+2. SYNTHETIC_CVES - ten fictional entries (CVE IDs in the reserved
    CVE-2023-900xx range, which NVD has never assigned) built specifically
    to reach OWASP categories and severity bands the four real anchors don't
    cover. Every synthetic description starts with the literal tag

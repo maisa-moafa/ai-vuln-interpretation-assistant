@@ -195,7 +195,7 @@ Coverage reports to the terminal and to `backend/htmlcov/index.html`.
 data (`tests/fixture_cves.py`) covers 15 CVEs, not 50 — 4 real, well-
 documented ones (Log4Shell, Shellshock, the Struts2/Equifax CVE, and
 Heartbleed) plus 10 fictional entries clearly tagged
-`[SYNTHETIC TEST FIXTURE]` in their description text: 9 chosen so that
+`[SYNTHETIC TEST FIXTURE]` in their description text: 10 chosen so that
 between them every CVSS severity band (Critical/High/Medium/Low) and every
 OWASP Top 10:2021 category (A01–A10) is exercised at least once, plus 1
 (`CVE-2023-90011`) shaped like a real pre-CVSSv3 NVD record — a CVSS v2
