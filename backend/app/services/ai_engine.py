@@ -95,11 +95,22 @@ class AIEngine:
     async def complete(self, system_prompt: str, user_prompt: str, max_tokens: int = 700) -> AICompletion:
         try:
             return await self._dispatch(self.provider, system_prompt, user_prompt, max_tokens)
-        except AIRateLimitOrQuotaError as exc:
+        except AIEngineError as exc:
+            # Falls back for BOTH failure shapes: an immediate 429 (quota/
+            # rate-limit - AIRateLimitOrQuotaError, never retried, see
+            # _is_retryable) and a transient failure (503 "high demand",
+            # timeout, etc.) that has already exhausted _dispatch's own 3
+            # retries below. Originally this only covered the 429 case,
+            # which meant a demand spike on the primary provider fell
+            # through 3 backed-off retries (up to ~10s each) and only THEN
+            # surfaced as an error to the caller, with no fallback -
+            # sometimes taking over a minute end to end and blowing past
+            # NFR-01's <=5s target even though a working free-tier fallback
+            # provider was configured and sitting unused the whole time.
             fallback = self.settings.AI_FALLBACK_PROVIDER
             # Only fall back when it's actually a *different*, configured
             # provider - otherwise there's nothing useful to fall back to,
-            # so the original 429 is re-raised as-is.
+            # so the original error is re-raised as-is.
             if fallback in (None, "none", self.provider) or not self._provider_api_key(fallback):
                 raise
             logger.warning(
@@ -199,7 +210,21 @@ class AIEngine:
         except ImportError as exc:  # pragma: no cover
             raise AIEngineError("openai package is not installed") from exc
 
-        client_kwargs = {"api_key": api_key, "timeout": self.settings.AI_REQUEST_TIMEOUT_SECONDS}
+        # max_retries=0: the `openai` SDK retries transient errors (like a
+        # 503) internally by default *in addition to* the tenacity retry on
+        # `_dispatch` below, so a single logical "attempt" from our
+        # perspective could silently become several real HTTP attempts with
+        # their own backoff stacked underneath ours - this is what turned
+        # one demand-spike into the ~75-second request seen in testing.
+        # Retries are handled in exactly one place (the `@retry` on
+        # `_dispatch`) so the real attempt count and total wait stay
+        # predictable and `complete()`'s fallback logic above triggers
+        # promptly instead of after two layers of backoff.
+        client_kwargs = {
+            "api_key": api_key,
+            "timeout": self.settings.AI_REQUEST_TIMEOUT_SECONDS,
+            "max_retries": 0,
+        }
         if base_url:
             client_kwargs["base_url"] = base_url
         client = AsyncOpenAI(**client_kwargs)
@@ -248,7 +273,9 @@ class AIEngine:
             raise AIEngineError("anthropic package is not installed") from exc
 
         client = AsyncAnthropic(
-            api_key=self.settings.ANTHROPIC_API_KEY, timeout=self.settings.AI_REQUEST_TIMEOUT_SECONDS
+            api_key=self.settings.ANTHROPIC_API_KEY,
+            timeout=self.settings.AI_REQUEST_TIMEOUT_SECONDS,
+            max_retries=0,  # see the matching comment in _complete_openai_compatible above
         )
         try:
             response = await client.messages.create(

@@ -72,9 +72,15 @@ rather than silently substituted.
   **Note on free-tier limits:** some Gemini models cap free usage at as
   little as ~20 requests/day per project. `AI_FALLBACK_PROVIDER` (default
   `groq`) automatically retries a request on a second provider if the
-  primary one's daily quota is exhausted (HTTP 429) — set both
+  primary one's daily quota is exhausted (HTTP 429) **or** it keeps
+  returning a transient error (a 503 "model is currently experiencing high
+  demand", a timeout) after exhausting its own 3 retries — set both
   `GEMINI_API_KEY` and `GROQ_API_KEY` to get real redundancy at no cost.
-  Set it to `none` to disable.
+  Set it to `none` to disable. (The transient-error half of this was added
+  after live testing against Gemini's free tier hit a demand spike and
+  took over a minute to surface as an error instead of failing over — see
+  the `complete()` comments in `app/services/ai_engine.py` for the full
+  story, and `tests/test_ai_engine_fallback.py` for regression coverage.)
   **`AI_PROMPT_STRATEGY`** (default `cot`) selects which of the report's
   three section 3.13 prompt-development stages the system prompt actually
   uses at runtime — `zero_shot` (no examples), `few_shot` (three curated
