@@ -154,9 +154,45 @@ async def generate_interpretation(
         cve_context, resolved_type = await _resolve_cve_context(data_service, query, query_type)
         query_type = resolved_type
         cvss_breakdown = None
-        if cve_context.get("cvss_vector"):
-            cvss_breakdown = build_cvss_breakdown(
-                cve_context["cvss_vector"], precomputed_score=cve_context.get("cvss_base_score")
+        # build_cvss_breakdown only understands CVSS v3.x vectors (FR-03,
+        # Table 7 NFR-02 both name CVSS v3.1 specifically) - but a very
+        # large share of real NVD records, especially anything from before
+        # ~2015, only ever received a CVSS v2 score (a structurally
+        # different vector: "AV:N/AC:L/Au:N/C:P/I:N/A:N", no PR/UI/S
+        # fields at all) and NVD does not retroactively rescore old CVEs to
+        # v3.1. normalize_cve_record's version-priority fallback (v3.1 ->
+        # v3.0 -> v2.0, see nvd_client.py) means cvss_version can genuinely
+        # be "2.0" here. Live testing surfaced this: searching a real
+        # 2006-era CVE and opening its full report threw an unhandled
+        # InvalidCvssVectorError (missing PR/UI/S) that took the whole
+        # /analyze request down with a 500, for a case that isn't a data
+        # error at all - it's just an older CVE. Skip our own v3-specific
+        # metric breakdown for those instead of crashing; the AI-generated
+        # severity_summary still gets the CVE's real score/severity from
+        # NVD via _context_block() below, just without the per-metric
+        # table this function builds only for v3.x.
+        cvss_version = str(cve_context.get("cvss_version") or "")
+        if cve_context.get("cvss_vector") and cvss_version.startswith("3"):
+            try:
+                cvss_breakdown = build_cvss_breakdown(
+                    cve_context["cvss_vector"], precomputed_score=cve_context.get("cvss_base_score")
+                )
+            except Exception as exc:  # noqa: BLE001
+                # Defense in depth: even a vector NVD labeled v3.x could be
+                # malformed in some edge case we haven't seen. Missing the
+                # metric breakdown is a minor UI omission; a 500 for the
+                # whole report is not an acceptable trade for it.
+                logger.warning(
+                    "cvss_breakdown_failed",
+                    cve_id=cve_context.get("cve_id"),
+                    cvss_vector=cve_context.get("cvss_vector"),
+                    error=str(exc),
+                )
+        elif cve_context.get("cvss_vector"):
+            logger.info(
+                "cvss_breakdown_skipped_non_v3",
+                cve_id=cve_context.get("cve_id"),
+                cvss_version=cvss_version or "unknown",
             )
         title = f"{cve_context['cve_id']} Interpretation Report"
 

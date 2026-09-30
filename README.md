@@ -74,7 +74,10 @@ rather than silently substituted.
   `groq`) automatically retries a request on a second provider if the
   primary one's daily quota is exhausted (HTTP 429) **or** it keeps
   returning a transient error (a 503 "model is currently experiencing high
-  demand", a timeout) after exhausting its own 3 retries — set both
+  demand", a timeout) after exhausting its own 2 attempts (tightened from
+  an initial 3 after a second round of live testing still showed 50s+
+  worst-case latency and a browser-visible 504 — see
+  `AI_REQUEST_TIMEOUT_SECONDS` in `app/core/config.py`) — set both
   `GEMINI_API_KEY` and `GROQ_API_KEY` to get real redundancy at no cost.
   Set it to `none` to disable. (The transient-error half of this was added
   after live testing against Gemini's free tier hit a demand spike and
@@ -189,17 +192,24 @@ scoring, OWASP mapping, JWT issuance, and PDF rendering, executes for real).
 Coverage reports to the terminal and to `backend/htmlcov/index.html`.
 
 **On the "50 CVE entries" in report section 3.16:** the mocked NVD fixture
-data (`tests/fixture_cves.py`) covers 14 CVEs, not 50 — 4 real, well-
+data (`tests/fixture_cves.py`) covers 15 CVEs, not 50 — 4 real, well-
 documented ones (Log4Shell, Shellshock, the Struts2/Equifax CVE, and
-Heartbleed) plus 9 fictional entries clearly tagged
-`[SYNTHETIC TEST FIXTURE]` in their description text, chosen so that
+Heartbleed) plus 10 fictional entries clearly tagged
+`[SYNTHETIC TEST FIXTURE]` in their description text: 9 chosen so that
 between them every CVSS severity band (Critical/High/Medium/Low) and every
-OWASP Top 10:2021 category (A01–A10) is exercised at least once
-(`tests/test_fixture_coverage.py` asserts both of those facts directly, and
-parametrizes FR-01/FR-03/FR-06 checks across all 14). This replaces what
+OWASP Top 10:2021 category (A01–A10) is exercised at least once, plus 1
+(`CVE-2023-90011`) shaped like a real pre-CVSSv3 NVD record — a CVSS v2
+score only, no v3.1 data at all — added as a regression fixture for a
+crash live testing found when opening a full report for an old real CVE
+(see `test_cvss_v2_only_record_does_not_crash` in
+`tests/test_fixture_coverage.py` and the comments in
+`app/services/report_generator.py`)
+(`tests/test_fixture_coverage.py` asserts both the severity/OWASP breadth
+facts directly, and parametrizes FR-01/FR-03/FR-06 checks across all 15).
+This replaces what
 the suite shipped with before — a single hardcoded Log4Shell record reused
 for every test regardless of what it was actually checking — with real
-breadth, honestly counted. Padding this file with 36 more fabricated
+breadth, honestly counted. Padding this file with 35 more fabricated
 records to claim "50" was considered and rejected: it would produce a
 number that looks like report compliance without the tests actually
 checking anything new.

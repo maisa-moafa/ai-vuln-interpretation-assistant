@@ -36,6 +36,15 @@ Two kinds of entries:
    this project's own `app/services/cvss.py` engine on a hand-picked vector,
    so there is no risk of a fixture asserting a score that the engine itself
    would disagree with.
+
+3. SYNTHETIC_CVES_V2 - one additional fictional entry (CVE-2023-90011) shaped
+   like a real pre-CVSSv3 NVD record: it carries ONLY a `cvssMetricV2` entry,
+   no v3.1/v3.0 metric at all. This reproduces, without depending on any
+   real CVE's exact historical score, the exact record shape that live
+   testing found crashing the /analyze endpoint with a 500 (old CVEs NVD
+   never rescored to v3.1, whose vector `build_cvss_breakdown()` cannot
+   parse - see app/services/report_generator.py and
+   tests/test_fixture_coverage.py::test_cvss_v2_only_record_does_not_crash).
 """
 from __future__ import annotations
 
@@ -282,7 +291,94 @@ SYNTHETIC_CVES: list[dict] = [
     ),
 ]
 
-ALL_CVES: list[dict] = REAL_CVES + SYNTHETIC_CVES
+def _nvd_shaped_v2(
+    cve_id: str,
+    description: str,
+    cvss_v2_vector: str,
+    base_score: float,
+    base_severity: str,
+    cwe_ids: list[str],
+    published: str,
+    last_modified: str,
+    cpe: str | None = None,
+    references: list[dict] | None = None,
+) -> dict:
+    """Builds a raw-NVD-shaped dict whose ONLY CVSS metric is a v2 one
+    (`cvssMetricV2`, no `cvssMetricV31`/`cvssMetricV30` at all) - exactly
+    the shape a real pre-~2015 NVD record has, and exactly the shape that
+    crashed `generate_interpretation()` before the fix documented in
+    app/services/report_generator.py (build_cvss_breakdown() only
+    understands the v3.x metric set - AV/AC/PR/UI/S/C/I/A - and raises
+    InvalidCvssVectorError on a v2 vector like "AV:N/AC:L/Au:N/C:P/I:N/A:N",
+    which has no PR/UI/S fields at all).
+
+    Unlike `_nvd_shaped()`, base_score/base_severity are NOT computed by
+    this project's own cvss.py engine, because that engine only implements
+    the v3.1 formula (report FR-03/NFR-02 both name v3.1 specifically) -
+    there is no v2 scorer to call. They must be passed in directly, exactly
+    as a real NVD v2 record would report them. Real NVD v2 records also
+    normally omit `baseSeverity` from `cvssData` itself and only put it on
+    the metric entry (see normalize_cve_record's fallback in
+    nvd_client.py: `cvss_data.get("baseSeverity") or entry.get("baseSeverity")`)
+    - reproduced faithfully here.
+    """
+    return {
+        "id": cve_id,
+        "descriptions": [{"lang": "en", "value": description}],
+        "metrics": {
+            "cvssMetricV2": [
+                {
+                    "cvssData": {
+                        "version": "2.0",
+                        "vectorString": cvss_v2_vector,
+                        "baseScore": base_score,
+                    },
+                    "baseSeverity": base_severity.upper(),
+                }
+            ]
+        },
+        "weaknesses": [{"description": [{"lang": "en", "value": c}]} for c in cwe_ids],
+        "configurations": (
+            [{"nodes": [{"cpeMatch": [{"vulnerable": True, "criteria": cpe}]}]}] if cpe else []
+        ),
+        "references": references or [],
+        "published": published,
+        "lastModified": last_modified,
+    }
+
+
+# ---------------------------------------------------------------------------
+# SYNTHETIC_CVES_V2 - a single fictional entry with ONLY a CVSS v2 score
+# (no v3.1/v3.0 metric at all), standing in for the real 2002-2014-era NVD
+# records that live NVD searches genuinely return today and that
+# generate_interpretation() previously crashed on (see report_generator.py
+# and tests/test_fixture_coverage.py::test_cvss_v2_only_record_does_not_crash).
+# A fictional ID is used deliberately, rather than a real 2000s-era CVE
+# such as the CVE-2006-6780 seen during live testing, to avoid asserting
+# a real CVE's exact historical CVSS v2 score/vector in this file without
+# having verified it directly against the archived NVD record.
+# ---------------------------------------------------------------------------
+
+SYNTHETIC_CVES_V2: list[dict] = [
+    _nvd_shaped_v2(
+        cve_id="CVE-2023-90011",
+        description=_SYN_TAG + "An old-style, pre-CVSSv3 catalogued vulnerability: a web "
+        "application's login form does not sanitize a username field before using it in a SQL "
+        "query, allowing an unauthenticated remote attacker to read arbitrary rows from the "
+        "database via a crafted request (SQL injection). This record deliberately carries only a "
+        "CVSS v2 score, matching real NVD records from before CVSS v3.1 existed (NVD does not "
+        "retroactively rescore old CVEs), to regression-test the crash fixed in "
+        "report_generator.py.",
+        cvss_v2_vector="AV:N/AC:L/Au:N/C:P/I:N/A:N",
+        base_score=5.0,
+        base_severity="MEDIUM",
+        cwe_ids=["CWE-89"],
+        published="2007-01-10T00:00:00.000",
+        last_modified="2008-09-05T00:00:00.000",
+    ),
+]
+
+ALL_CVES: list[dict] = REAL_CVES + SYNTHETIC_CVES + SYNTHETIC_CVES_V2
 
 _BY_ID = {c["id"].upper(): c for c in ALL_CVES}
 
