@@ -73,7 +73,18 @@ class Settings(BaseSettings):
     GROQ_MODEL: str = "openai/gpt-oss-20b"
     GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
     AI_TEMPERATURE: float = 0.2  # report section 3.14: "Temperature is set to 0.2"
-    AI_REQUEST_TIMEOUT_SECONDS: float = 45.0
+    # Per-attempt HTTP timeout for a single AI provider call. Lowered from
+    # an original 45.0: combined with _dispatch's own retry (2 attempts,
+    # see ai_engine.py), a 45s timeout meant a single stuck/overloaded
+    # provider could take ~90s+ before _dispatch gave up and returned
+    # control to complete()'s provider-fallback logic - long past any
+    # reasonable proxy timeout (nginx.conf's 90s was itself only just long
+    # enough) and the report's own NFR-01 response-time target. A real,
+    # healthy completion normally returns in a few seconds; 20s is already
+    # generous slack above that, so this bounds one provider's worst case
+    # to roughly 2x20s (+ a few seconds of retry backoff) before falling
+    # over to AI_FALLBACK_PROVIDER instead.
+    AI_REQUEST_TIMEOUT_SECONDS: float = 20.0
     # If AI_PROVIDER's call fails specifically because its free-tier daily
     # quota is exhausted (HTTP 429), automatically retry the same request
     # against this second provider instead of failing outright. Free-tier

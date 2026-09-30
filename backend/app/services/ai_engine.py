@@ -124,11 +124,21 @@ class AIEngine:
     # Retries only 503-style transient failures ("model is currently
     # experiencing high demand"), never a 429 (see AIRateLimitOrQuotaError
     # and _is_retryable above) - a 429 instead goes straight to the
-    # AI_FALLBACK_PROVIDER logic in complete() above. 3 attempts / backoff
-    # up to 10s is enough for a short-lived demand spike to clear without
-    # the request running long enough to trip the frontend nginx proxy's
-    # read timeout.
-    @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=1, max=10), retry=retry_if_exception(_is_retryable))
+    # AI_FALLBACK_PROVIDER logic in complete() above.
+    #
+    # 2 attempts (1 retry), backoff capped at 4s: this used to be 3
+    # attempts / up to 10s backoff, which - live-tested against a real
+    # Gemini demand spike - combined with the old 45s per-attempt timeout
+    # into requests that took 75s+ and still hadn't fallen over to
+    # AI_FALLBACK_PROVIDER. A demand spike that's going to clear in the
+    # next second or two is worth one quick retry for; a provider that's
+    # still failing after that is better served by falling over to a
+    # different provider (complete() above) than by this function trying
+    # the same one a third time. See the AI_REQUEST_TIMEOUT_SECONDS
+    # comment in config.py for the other half of this budget, and
+    # tests/test_ai_engine_fallback.py for regression coverage of the
+    # fallback path this feeds into.
+    @retry(stop=stop_after_attempt(2), wait=wait_exponential(multiplier=1, min=1, max=4), retry=retry_if_exception(_is_retryable))
     async def _dispatch(
         self, provider_name: str, system_prompt: str, user_prompt: str, max_tokens: int
     ) -> AICompletion:
