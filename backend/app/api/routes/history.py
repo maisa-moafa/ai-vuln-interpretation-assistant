@@ -4,6 +4,7 @@ Report).
 """
 from __future__ import annotations
 
+import json
 import math
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
@@ -11,6 +12,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser
+from app.core.crypto import decrypt_str
 from app.core.security import Role
 from app.db.models import QueryHistory
 from app.db.session import get_db
@@ -62,10 +64,17 @@ async def _get_owned_report(report_id: str, current_user: CurrentUser, db: Async
     return row
 
 
+def _load_report(row: QueryHistory) -> InterpretationReport:
+    """result_json is stored AES-256-GCM encrypted (NFR-05) - see
+    app/core/crypto.py. decrypt_str transparently passes through any
+    pre-encryption plaintext row, so this also works on older data."""
+    return InterpretationReport.model_validate(json.loads(decrypt_str(row.result_json)))
+
+
 @router.get("/{report_id}", response_model=InterpretationReport)
 async def get_history_item(report_id: str, current_user: CurrentUser, db: AsyncSession = Depends(get_db)):
     row = await _get_owned_report(report_id, current_user, db)
-    return InterpretationReport.model_validate(row.result_json)
+    return _load_report(row)
 
 
 @router.get("/{report_id}/export")
@@ -76,7 +85,7 @@ async def export_report(
     db: AsyncSession = Depends(get_db),
 ):
     row = await _get_owned_report(report_id, current_user, db)
-    report = InterpretationReport.model_validate(row.result_json)
+    report = _load_report(row)
 
     if format == ExportFormat.JSON:
         return Response(

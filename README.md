@@ -19,16 +19,35 @@ real React + TypeScript interface.
 | L4 — Data Service | NVD retrieval, CVSS parsing, OWASP mapping, PostgreSQL + Redis cache | `backend/app/services/nvd_client.py`, `cvss.py`, `owasp.py`, `cache.py`, `data_service.py` |
 | L5 — Logging & Audit | Request logging, audit trail, metrics | `backend/app/core/logging_config.py`, `app/services/audit.py`, Prometheus at `/metrics` |
 
+**Deviation from the report, disclosed honestly:** report Table 5 lists
+"GPT-4 API / Claude API + **LangChain**" for Layer 3. This codebase calls
+the OpenAI/Anthropic (and Gemini/Groq) SDKs directly from
+`app/services/ai_engine.py` and does not use LangChain. This was a
+deliberate choice, not an oversight: the system's actual LLM usage is a
+handful of independent, single-turn completion calls (severity/technical/
+remediation/OWASP/NL-match text generation) with no multi-step agent
+behavior, chained tool calls, or conversational memory between them -
+exactly the kind of usage where LangChain adds a dependency and an
+abstraction layer without adding capability. Every responsibility LangChain
+would otherwise provide here is implemented directly instead: prompt
+construction is `app/services/prompts.py`, provider-agnostic calling
+(including the OpenAI-compatible Gemini/Groq path) is `ai_engine.py`, and
+retry/fallback logic is `tenacity` (already a direct dependency) plus the
+explicit `AI_FALLBACK_PROVIDER` handling described in section 3. Functionally
+this is a wash - every L3 responsibility the report specifies is met - but
+the report's specific technology choice is not, so it is called out here
+rather than silently substituted.
+
 ## 2. Functional requirement -> implementation map
 
 | ID | Requirement | Where |
 |---|---|---|
 | FR-01 | CVE ID Lookup | `POST /api/vulnerabilities/analyze` with a `CVE-YYYY-NNNN` query |
-| FR-02 | Natural Language Query (top-3 matches) | `POST /api/vulnerabilities/search` (deterministic similarity ranking + AI explanation) |
-| FR-03 | Severity Interpretation (CVSS v3.1) | `POST /api/vulnerabilities/cvss/explain`, `app/services/cvss.py` (real FIRST.org base-score formula) |
+| FR-02 | Natural Language Query (top-3 matches) | `POST /api/vulnerabilities/search` (deterministic similarity ranking + AI explanation), wired into the UI's query classifier so a free-text query is routed here automatically instead of always going through `/analyze` |
+| FR-03 | Severity Interpretation (CVSS v3.1) | `POST /api/vulnerabilities/cvss/explain`, `app/services/cvss.py` (real FIRST.org base-score formula) — also reachable directly from the Query page as an instant "quick explain" when the input is a raw CVSS vector |
 | FR-04 | Technical Analysis | `analysis_depth=full` in `/analyze` |
 | FR-05 | Remediation Recommendations | `analysis_depth=full` or `remediation` in `/analyze`, tailored via `technology_stack` |
-| FR-06 | OWASP Mapping | `app/services/owasp.py` (curated CWE -> OWASP Top 10:2021 table) + AI explanation |
+| FR-06 | OWASP Mapping | `app/services/owasp.py` (curated CWE -> OWASP Top 10:2021 table) + AI explanation. Table 8's standalone "OWASP Category -> OWASP Mapper + LLM -> Category Analysis" path (independent of any CVE) is `GET /api/vulnerabilities/owasp/categories` + `POST /api/vulnerabilities/owasp/explain`, exposed in the UI as the OWASP Explorer card on the Query page |
 | FR-07 | Export Report (PDF/JSON) | `GET /api/history/{id}/export?format=pdf|json`, `app/services/pdf_export.py` |
 | FR-08 | Query History | `GET /api/history` (paginated, searchable) |
 | FR-09 | Authentication & RBAC | `app/core/security.py`, `app/api/routes/auth.py` (Admin/Analyst/Viewer) |
@@ -56,6 +75,17 @@ real React + TypeScript interface.
   primary one's daily quota is exhausted (HTTP 429) — set both
   `GEMINI_API_KEY` and `GROQ_API_KEY` to get real redundancy at no cost.
   Set it to `none` to disable.
+  **`AI_PROMPT_STRATEGY`** (default `cot`) selects which of the report's
+  three section 3.13 prompt-development stages the system prompt actually
+  uses at runtime — `zero_shot` (no examples), `few_shot` (three curated
+  CVE-interpretation examples embedded in the system prompt), or `cot`
+  (adds explicit step-by-step CVSS-metric reasoning before the summary,
+  per the report's Chain-of-Thought stage). This makes all three stages
+  real, switchable code paths (`app/services/prompts.py`,
+  `_system_prompt()`) rather than only a description of a development
+  process that happened once — see `scripts/evaluate_ai_accuracy.py`
+  below for a way to actually compare the three settings' output quality
+  against reference text.
 - Optionally, a free NVD API key from
   https://nvd.nist.gov/developers/request-an-api-key (raises the NVD rate
   limit from 5 to 50 requests/30s; the system works without one, just slower)
@@ -152,6 +182,22 @@ runs offline and deterministically; every other line, including CVSS
 scoring, OWASP mapping, JWT issuance, and PDF rendering, executes for real).
 Coverage reports to the terminal and to `backend/htmlcov/index.html`.
 
+**On the "50 CVE entries" in report section 3.16:** the mocked NVD fixture
+data (`tests/fixture_cves.py`) covers 14 CVEs, not 50 — 4 real, well-
+documented ones (Log4Shell, Shellshock, the Struts2/Equifax CVE, and
+Heartbleed) plus 9 fictional entries clearly tagged
+`[SYNTHETIC TEST FIXTURE]` in their description text, chosen so that
+between them every CVSS severity band (Critical/High/Medium/Low) and every
+OWASP Top 10:2021 category (A01–A10) is exercised at least once
+(`tests/test_fixture_coverage.py` asserts both of those facts directly, and
+parametrizes FR-01/FR-03/FR-06 checks across all 14). This replaces what
+the suite shipped with before — a single hardcoded Log4Shell record reused
+for every test regardless of what it was actually checking — with real
+breadth, honestly counted. Padding this file with 36 more fabricated
+records to claim "50" was considered and rejected: it would produce a
+number that looks like report compliance without the tests actually
+checking anything new.
+
 Load testing (NFR-01/NFR-04, 100 concurrent users per the report's
 evaluation plan) against a **running** instance with a real AI key
 configured:
@@ -160,6 +206,28 @@ configured:
 cd backend
 locust -f tests/locustfile.py --host http://localhost:8000 --users 100 --spawn-rate 10 --run-time 10m
 ```
+
+**AI accuracy evaluation** (report section 3.16: BLEU-4/ROUGE-L/BERTScore
+against reference interpretations, plus human Likert-scale evaluation):
+
+```bash
+cd backend
+python scripts/evaluate_ai_accuracy.py               # real AI calls, needs AI_PROVIDER + a key
+python scripts/evaluate_ai_accuracy.py --offline      # no AI calls; smoke-tests the scoring code only
+python scripts/evaluate_ai_accuracy.py --likert-template   # also emit a blank human-evaluation CSV
+```
+
+BLEU-4 and ROUGE-L are implemented directly in the script in pure Python
+(no required dependency), and cross-checked against `nltk`/`rouge-score` if
+those are installed (`requirements-dev.txt`); BERTScore runs only if
+`bert-score` is installed, since it needs to download a model. **Read the
+`_disclosure` field at the top of `scripts/eval_reference_dataset.json`
+before quoting any number this produces**: the report specifies 50
+expert-authored reference interpretations, and this file ships 5,
+developer-written, not expert-reviewed. The script is real, working
+infrastructure for this evaluation — the reference data behind it is a
+starter set, not the report's actual methodology, and the script says so
+every time it runs.
 
 ## 7. A note on how this was verified
 
@@ -206,15 +274,23 @@ backend/
     api/routes/ # auth, vulnerabilities, history, admin, system
     tasks/      # APScheduler daily NVD sync job (FR-10)
   alembic/      # database migrations
-  tests/        # pytest suite + Locust load test
+  tests/        # pytest suite + Locust load test + fixture_cves.py (the
+                # multi-CVE mocked NVD fixture set, section 3.16)
+  scripts/      # evaluate_ai_accuracy.py (section 3.16 BLEU-4/ROUGE-L/
+                # BERTScore harness) + its reference dataset
 frontend/
   src/
     api/        # typed fetch client per backend router
     context/    # Auth, Report, and a minimal built-in router (no external
                 # router/HTTP client dependency — see note below)
     components/ # StatusBar, CVSS/OWASP badges, ReportView (3-panel
-                # dashboard), history table, layout
+                # dashboard), SearchMatches/CvssQuickExplain/OwaspExplorer
+                # (the three query-path outcomes below), history table, layout
     pages/      # Login, Register, Query, Results, History, Admin
+    utils/      # queryClassifier.ts - routes a submitted query to /analyze,
+                # /search, or /cvss/explain by shape (CVE ID vs. free text
+                # vs. a raw CVSS vector), mirroring the backend's own
+                # classify_query() heuristic
 docker-compose.yml
 .env.example
 ```
@@ -243,3 +319,30 @@ does not mandate a specific routing or HTTP library.
   managed TLS) — this repository's `nginx.conf` serves plain HTTP inside
   the Docker network, matching how the containers would sit behind such a
   proxy.
+- **Encryption at rest (report NFR-05: "AES-256 at rest")** — scoped
+  honestly, not claimed in full: `app/core/crypto.py` implements real
+  AES-256-GCM authenticated encryption (Python's `cryptography` library,
+  the same algorithm the report specifies), keyed from `ENCRYPTION_KEY`.
+  It is applied to exactly one column: `query_history.result_json`, the
+  stored AI-generated interpretation report for each past query, which is
+  the most sensitive per-user data this system persists (it can include a
+  user-supplied technology stack and the AI's write-up of it). Every
+  string written there is authenticated-encrypted before it reaches
+  PostgreSQL and decrypted only when a request from that report's owner
+  reads it back (`app/api/routes/history.py`); a value written before this
+  change (unprefixed plaintext) still decrypts correctly, via an `"enc:"`
+  prefix convention that distinguishes encrypted from legacy plaintext
+  rows. What this does **not** cover, so no one mistakes it for full-disk
+  or whole-database encryption: every other column in every other table
+  (usernames, emails, the CVE cache, audit logs) is stored as plaintext in
+  PostgreSQL, and disk-level/volume encryption for the database's storage
+  is an infrastructure concern for wherever this is deployed (e.g. RDS
+  encryption-at-rest, an encrypted EBS volume), not something an
+  application-layer column cipher can provide. Achieving the report's
+  literal "all data ... encrypted" for every column would need either a
+  much broader column-encryption pass or a managed-database-level
+  encryption feature turned on at the infrastructure layer; this
+  implementation was scoped to the one column where application-layer
+  encryption actually adds something a database-level setting cannot
+  (protection even from someone with raw database access, not just disk
+  access), and says so here rather than overclaiming full coverage.

@@ -4,3 +4,14 @@ pytest-asyncio==0.23.5
 pytest-cov==4.1.0
 aiosqlite==0.19.0
 locust==2.24.0
+
+# Optional cross-validation for scripts/evaluate_ai_accuracy.py (report
+# section 3.16: BLEU-4/ROUGE-L/BERTScore). The script itself implements
+# BLEU-4 and ROUGE-L in pure Python with no dependency on these packages,
+# specifically so the harness runs without network access to install them;
+# if they ARE installed, the script also runs them and reports both
+# figures side-by-side as a sanity check. BERTScore additionally downloads
+# a transformer model on first use, so it stays fully optional.
+nltk==3.8.1
+rouge-score==0.1.2
+bert-score==0.3.13

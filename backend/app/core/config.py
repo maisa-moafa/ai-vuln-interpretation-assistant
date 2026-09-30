@@ -82,6 +82,27 @@ class Settings(BaseSettings):
     # without paying for either provider. Set to "none" to disable.
     AI_FALLBACK_PROVIDER: Literal["openai", "anthropic", "gemini", "groq", "none"] = "groq"
 
+    # Report section 3.13 ("AI Model Development"): the three successive
+    # prompt-development stages. "cot" (Chain-of-Thought, built on top of the
+    # few-shot exemplars) is the final, most-developed stage and the
+    # production default; "zero_shot" and "few_shot" exist so the earlier
+    # stages can actually be run and compared for the evaluation section,
+    # not just described. See app/services/prompts.py.
+    AI_PROMPT_STRATEGY: Literal["zero_shot", "few_shot", "cot"] = "cot"
+
+    # --- Encryption at rest (NFR-05) ------------------------------------
+    # Base64-encoded 32-byte (AES-256) key used to encrypt the sensitive
+    # `query_history.result_json` column (the full interpretation report,
+    # which may echo back a user-specified technology stack/version) before
+    # it is written to PostgreSQL. Generate one with:
+    #   python3 -c "import secrets, base64; print(base64.b64encode(secrets.token_bytes(32)).decode())"
+    # If unset, a key is deterministically derived from JWT_SECRET_KEY so
+    # the app still runs out of the box in development - but that fallback
+    # means encryption is only as strong as JWT_SECRET_KEY, so production
+    # deployments should set a dedicated ENCRYPTION_KEY. See
+    # app/core/crypto.py and README "Encryption at Rest".
+    ENCRYPTION_KEY: str | None = None
+
     # --- Rate limiting (Layer 2: API Gateway) ---
     RATE_LIMIT_PER_MINUTE: int = 60
 

@@ -91,46 +91,15 @@ def mock_ai_engine(monkeypatch):
     monkeypatch.setattr(AIEngine, "complete", fake_complete)
 
 
-SAMPLE_NVD_CVE = {
-    "id": "CVE-2021-44228",
-    "descriptions": [
-        {
-            "lang": "en",
-            "value": "Apache Log4j2 JNDI features do not protect against attacker controlled LDAP "
-            "and other JNDI related endpoints, enabling remote code execution.",
-        }
-    ],
-    "metrics": {
-        "cvssMetricV31": [
-            {
-                "cvssData": {
-                    "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
-                    "baseScore": 10.0,
-                    "baseSeverity": "CRITICAL",
-                },
-                "baseSeverity": "CRITICAL",
-            }
-        ]
-    },
-    "weaknesses": [{"description": [{"lang": "en", "value": "CWE-917"}]}],
-    "configurations": [
-        {
-            "nodes": [
-                {
-                    "cpeMatch": [
-                        {
-                            "vulnerable": True,
-                            "criteria": "cpe:2.3:a:apache:log4j:2.14.1:*:*:*:*:*:*:*",
-                        }
-                    ]
-                }
-            ]
-        }
-    ],
-    "references": [{"url": "https://logging.apache.org/log4j/2.x/security.html", "source": "apache.org", "tags": []}],
-    "published": "2021-12-10T10:15:00.000",
-    "lastModified": "2024-01-01T00:00:00.000",
-}
+# Backward-compatible alias: several existing tests import SAMPLE_NVD_CVE by
+# name and assume it's the Log4Shell record specifically. The real,
+# multi-CVE fixture set (report section 3.16 - see the module docstring in
+# tests/fixture_cves.py for why it's a deliberately honest ~14, not a
+# fabricated 50) now lives in tests/fixture_cves.py; get_cve/search below
+# are wired to that full set instead of always returning this one record.
+from tests.fixture_cves import ALL_CVES, get_by_id, search_by_keyword  # noqa: E402
+
+SAMPLE_NVD_CVE = get_by_id("CVE-2021-44228")
 
 
 @pytest.fixture
@@ -138,15 +107,13 @@ def mock_nvd_client(monkeypatch):
     from app.services.nvd_client import NvdClient, NvdNotFoundError
 
     async def fake_get_cve(self, cve_id: str):
-        if cve_id.upper() == "CVE-2021-44228":
-            return SAMPLE_NVD_CVE
-        return None
+        return get_by_id(cve_id)
 
     async def fake_search(self, keyword: str, results_per_page: int = 5):
-        return [SAMPLE_NVD_CVE]
+        return search_by_keyword(keyword, limit=results_per_page)
 
     async def fake_recently_modified(self, hours: int = 24, results_per_page: int = 200):
-        return [SAMPLE_NVD_CVE]
+        return ALL_CVES[:results_per_page]
 
     async def fake_reachable(self):
         return True

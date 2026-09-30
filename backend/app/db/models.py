@@ -94,7 +94,11 @@ class QueryHistory(Base):
     analysis_depth: Mapped[str] = mapped_column(String(20), default="full")  # summary|full|remediation
     owasp_included: Mapped[bool] = mapped_column(Boolean, default=True)
 
-    result_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    # AES-256-GCM encrypted at the application layer (NFR-05) - see
+    # app/core/crypto.py. Stored as Text (an "enc:<base64>" token), not JSON,
+    # because the ciphertext is opaque bytes, not a queryable JSON document.
+    # Decrypt with app.core.crypto.decrypt_str before json.loads().
+    result_json: Mapped[str] = mapped_column(Text, nullable=True)
     severity_summary: Mapped[str] = mapped_column(Text, nullable=True)
     technical_analysis: Mapped[str] = mapped_column(Text, nullable=True)
     remediation_guide: Mapped[str] = mapped_column(Text, nullable=True)

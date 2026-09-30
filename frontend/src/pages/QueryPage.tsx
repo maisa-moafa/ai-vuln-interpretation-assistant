@@ -1,11 +1,15 @@
 import React, { useEffect, useState } from "react";
-import { analyzeVulnerability } from "../api/vulnerabilities";
+import { analyzeVulnerability, explainCvssVector, searchVulnerabilities } from "../api/vulnerabilities";
 import { getQuickExamples } from "../api/vulnerabilities";
 import { ErrorAlert } from "../components/Common";
+import CvssQuickExplain from "../components/CvssQuickExplain";
+import OwaspExplorer from "../components/OwaspExplorer";
+import SearchMatches from "../components/SearchMatches";
 import StatusBar from "../components/StatusBar";
 import { useReport } from "../context/ReportContext";
 import { useRouter } from "../context/RouterContext";
-import { AnalysisDepth, ApiError, QuickExample } from "../types";
+import { classifyQuery } from "../utils/queryClassifier";
+import { AnalysisDepth, ApiError, CvssBreakdown, QuickExample, SearchResponse } from "../types";
 
 const DEPTH_OPTIONS: { value: AnalysisDepth; label: string }[] = [
   { value: "summary", label: "Summary Only" },
@@ -25,6 +29,13 @@ export default function QueryPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // FR-02 (NL query -> top-N candidate matches) and the direct CVSS-vector
+  // quick-explain path (Table 8) render into these instead of always
+  // funneling every query type through the full /analyze pipeline.
+  const [searchResults, setSearchResults] = useState<SearchResponse | null>(null);
+  const [cvssQuick, setCvssQuick] = useState<CvssBreakdown | null>(null);
+  const [lastQuery, setLastQuery] = useState("");
+
   useEffect(() => {
     getQuickExamples()
       .then(setExamples)
@@ -33,6 +44,8 @@ export default function QueryPage() {
 
   const runAnalysis = async (q: string) => {
     setError(null);
+    setSearchResults(null);
+    setCvssQuick(null);
     setSubmitting(true);
     try {
       const report = await analyzeVulnerability({
@@ -50,13 +63,52 @@ export default function QueryPage() {
     }
   };
 
+  const runSearch = async (q: string) => {
+    setError(null);
+    setCvssQuick(null);
+    setSearchResults(null);
+    setSubmitting(true);
+    try {
+      const results = await searchVulnerabilities(q, 3);
+      setSearchResults(results);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Something went wrong while searching for matching CVEs.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const runCvssQuickExplain = async (q: string) => {
+    setError(null);
+    setSearchResults(null);
+    setCvssQuick(null);
+    setSubmitting(true);
+    try {
+      const breakdown = await explainCvssVector(q);
+      setCvssQuick(breakdown);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Something went wrong while parsing this CVSS vector.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (query.trim().length < 3) {
+    const q = query.trim();
+    if (q.length < 3) {
       setError("Please enter a CVE ID, a vulnerability description, or a CVSS vector.");
       return;
     }
-    runAnalysis(query.trim());
+    setLastQuery(q);
+    const kind = classifyQuery(q);
+    if (kind === "cve_id") {
+      runAnalysis(q);
+    } else if (kind === "cvss_vector") {
+      runCvssQuickExplain(q);
+    } else {
+      runSearch(q);
+    }
   };
 
   return (
@@ -155,6 +207,16 @@ export default function QueryPage() {
           </div>
         )}
       </div>
+
+      {searchResults && !submitting && (
+        <SearchMatches query={lastQuery} matches={searchResults.matches} onSelect={(cveId) => runAnalysis(cveId)} />
+      )}
+
+      {cvssQuick && !submitting && (
+        <CvssQuickExplain breakdown={cvssQuick} onRunFullAnalysis={() => runAnalysis(lastQuery)} loading={submitting} />
+      )}
+
+      <OwaspExplorer />
     </div>
   );
 }

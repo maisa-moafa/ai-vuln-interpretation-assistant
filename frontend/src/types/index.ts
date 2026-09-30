@@ -46,6 +46,11 @@ export interface OwaspMapping {
   explanation: string;
 }
 
+export interface OwaspCategoryOption {
+  category_id: string;
+  category_name: string;
+}
+
 export interface CweInfo {
   cwe_id: string;
   name?: string | null;
