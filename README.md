@@ -74,16 +74,26 @@ rather than silently substituted.
   `groq`) automatically retries a request on a second provider if the
   primary one's daily quota is exhausted (HTTP 429) **or** it keeps
   returning a transient error (a 503 "model is currently experiencing high
-  demand", a timeout) after exhausting its own 2 attempts (tightened from
-  an initial 3 after a second round of live testing still showed 50s+
-  worst-case latency and a browser-visible 504 — see
-  `AI_REQUEST_TIMEOUT_SECONDS` in `app/core/config.py`) — set both
+  demand", a timeout) after exhausting its own 2 attempts — set both
   `GEMINI_API_KEY` and `GROQ_API_KEY` to get real redundancy at no cost.
   Set it to `none` to disable. (The transient-error half of this was added
   after live testing against Gemini's free tier hit a demand spike and
   took over a minute to surface as an error instead of failing over — see
   the `complete()` comments in `app/services/ai_engine.py` for the full
   story, and `tests/test_ai_engine_fallback.py` for regression coverage.)
+
+  **A third round of live testing** found that fallback, once actually
+  exercised end to end, had never really been timed: a `reraise=True` bug
+  in `_dispatch`'s retry decorator (see `ai_engine.py`) meant the fallback
+  call usually never ran at all, so the "2 attempts" worst-case math above
+  was only ever checked for a single provider (~44s at the time), not the
+  ~88s a genuine double-provider failure actually costs once both halves
+  run for real. Fixing that bug surfaced the real number immediately, as a
+  live ~2-minute spinner. `AI_REQUEST_TIMEOUT_SECONDS` is now `8.0` (was
+  `20.0`), bringing the honest worst case back to ~40s — see the comment
+  on that setting in `app/core/config.py` for the full arithmetic, and
+  `tests/test_ai_engine_retry_reraise.py` for the regression test on the
+  underlying bug.
   **`AI_PROMPT_STRATEGY`** (default `cot`) selects which of the report's
   three section 3.13 prompt-development stages the system prompt actually
   uses at runtime — `zero_shot` (no examples), `few_shot` (three curated
