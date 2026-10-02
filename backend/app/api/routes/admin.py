@@ -18,7 +18,7 @@ from app.db.session import get_db
 from app.schemas.admin import AuditLogItem, PaginatedAuditLogs, SyncResult
 from app.schemas.auth import RoleUpdateRequest, UserOut
 from app.services.data_service import DataService
-from app.services.nvd_client import NvdClient, normalize_cve_record
+from app.services.nvd_client import NvdApiError, NvdClient, NvdRateLimitError, normalize_cve_record
 
 router = APIRouter(prefix="/admin", tags=["Administration"], dependencies=[Depends(require_admin)])
 
@@ -76,7 +76,14 @@ async def trigger_nvd_sync(db: AsyncSession = Depends(get_db)):
     local CVE cache from the NVD API (in addition to the scheduled job)."""
     data_service = DataService(db)
     nvd = NvdClient()
-    recent = await nvd.get_recently_modified(hours=24, results_per_page=200)
+    try:
+        recent = await nvd.get_recently_modified(hours=24, results_per_page=200)
+    except NvdRateLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=f"NVD API rate limit reached: {exc}"
+        ) from exc
+    except NvdApiError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"NVD API error: {exc}") from exc
 
     refreshed = 0
     for raw_cve in recent:

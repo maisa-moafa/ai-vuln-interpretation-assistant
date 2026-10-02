@@ -9,6 +9,7 @@ references).
 from __future__ import annotations
 
 import io
+from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -26,6 +27,18 @@ from reportlab.platypus import (
 )
 
 from app.schemas.vulnerability import InterpretationReport
+
+def _safe_markup(text: str) -> str:
+    """Escape &, < and > before handing text to ReportLab's Paragraph,
+    which parses its content as a restricted XML-like markup language -
+    any unescaped &, < or > (plausible in AI-generated technical text,
+    e.g. "if x < 5 && y > 3", a URL query string, or a code snippet) would
+    otherwise raise an XML parse error and crash PDF export entirely.
+    Applied to every AI-generated or user/NVD-supplied string before it
+    reaches Paragraph(); literal newlines are converted to <br/> AFTER
+    escaping, so that tag itself survives."""
+    return escape(text).replace("\n", "<br/>")
+
 
 _SEVERITY_COLORS = {
     "Critical": colors.HexColor("#B91C1C"),
@@ -117,29 +130,32 @@ def render_report_pdf(report: InterpretationReport) -> bytes:
         story.append(metric_table)
 
     story.append(Paragraph("Severity Summary", heading_style))
-    story.append(Paragraph(report.severity_summary.replace("\n", "<br/>"), body_style))
+    story.append(Paragraph(_safe_markup(report.severity_summary), body_style))
 
     story.append(Paragraph("Technical Analysis", heading_style))
-    story.append(Paragraph(report.technical_analysis.replace("\n", "<br/>"), body_style))
+    story.append(Paragraph(_safe_markup(report.technical_analysis), body_style))
 
     story.append(Paragraph("Remediation Guide", heading_style))
-    story.append(Paragraph(report.remediation_guide.replace("\n", "<br/>"), body_style))
+    story.append(Paragraph(_safe_markup(report.remediation_guide), body_style))
 
     if report.owasp_mapping:
         story.append(Paragraph("OWASP Top 10:2021 Mapping", heading_style))
         story.append(
             Paragraph(
-                f"<b>{report.owasp_mapping.category_id} - {report.owasp_mapping.category_name}</b>"
-                + (f" (CWE: {report.cwe.cwe_id})" if report.cwe else ""),
+                f"<b>{escape(report.owasp_mapping.category_id)} - "
+                f"{escape(report.owasp_mapping.category_name)}</b>"
+                + (f" (CWE: {escape(report.cwe.cwe_id)})" if report.cwe else ""),
                 body_style,
             )
         )
-        story.append(Paragraph(report.owasp_mapping.explanation, body_style))
+        story.append(Paragraph(_safe_markup(report.owasp_mapping.explanation), body_style))
 
     if report.references:
         story.append(Paragraph("References &amp; Official Advisories", heading_style))
         items = [
-            ListItem(Paragraph(f"{ref.source + ': ' if ref.source else ''}{ref.url}", body_style))
+            ListItem(Paragraph(
+                f"{escape(ref.source) + ': ' if ref.source else ''}{escape(ref.url)}", body_style
+            ))
             for ref in report.references
         ]
         story.append(ListFlowable(items, bulletType="bullet"))
