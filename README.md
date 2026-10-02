@@ -214,6 +214,25 @@ records to claim "50" was considered and rejected: it would produce a
 number that looks like report compliance without the tests actually
 checking anything new.
 
+**A second real bug live testing found**, independent of the CVSS v2 one
+above: `AIEngine._dispatch` (`app/services/ai_engine.py`) retries a
+transient AI-provider failure via `tenacity`'s `@retry`. Without
+`reraise=True` on that decorator, tenacity's documented default behavior
+on exhausting its retries is to raise its own `tenacity.RetryError`
+wrapping the original error, instead of re-raising that original error —
+so `complete()`'s `except AIEngineError` (the check that decides whether
+to fail over to `AI_FALLBACK_PROVIDER`) never matched, and a transient
+failure that survived both retry attempts fell straight through to the
+generic 500 handler instead of either failing over to Groq or returning a
+clean 503. Hit live via `docker compose up` analyzing `CVE-2024-1234`
+against a busy Gemini endpoint (backend log: `tenacity.RetryError:
+RetryError[<Future ... raised AIEngineError>]`). Fixed by adding
+`reraise=True`; see `tests/test_ai_engine_retry_reraise.py` for the
+regression test — the existing fallback tests in
+`tests/test_ai_engine_fallback.py` didn't catch this because they
+monkeypatch `_dispatch` itself, which bypasses the `@retry` decorator
+entirely rather than exercising it.
+
 Load testing (NFR-01/NFR-04, 100 concurrent users per the report's
 evaluation plan) against a **running** instance with a real AI key
 configured:

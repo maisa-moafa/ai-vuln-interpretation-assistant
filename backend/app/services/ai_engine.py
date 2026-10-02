@@ -138,7 +138,27 @@ class AIEngine:
     # comment in config.py for the other half of this budget, and
     # tests/test_ai_engine_fallback.py for regression coverage of the
     # fallback path this feeds into.
-    @retry(stop=stop_after_attempt(2), wait=wait_exponential(multiplier=1, min=1, max=4), retry=retry_if_exception(_is_retryable))
+    # reraise=True is load-bearing: without it, tenacity's default behavior
+    # on exhausting stop_after_attempt(2) is to raise its OWN
+    # tenacity.RetryError wrapping the last AIEngineError, instead of
+    # re-raising that AIEngineError itself. complete()'s `except
+    # AIEngineError` above does not match a RetryError, so the fallback
+    # logic it guards never ran for this path - a transient failure that
+    # survived both attempts fell straight through to the generic 500
+    # handler in main.py instead of failing over to AI_FALLBACK_PROVIDER
+    # (confirmed live: CVE-2024-1234 against a busy Gemini endpoint,
+    # backend log showed `tenacity.RetryError: RetryError[<Future ...
+    # raised AIEngineError>]`). The existing fallback tests in
+    # tests/test_ai_engine_fallback.py didn't catch this because they
+    # monkeypatch _dispatch itself, bypassing this decorator entirely; see
+    # tests/test_ai_engine_retry_reraise.py for a regression test that
+    # exercises the real decorator.
+    @retry(
+        stop=stop_after_attempt(2),
+        wait=wait_exponential(multiplier=1, min=1, max=4),
+        retry=retry_if_exception(_is_retryable),
+        reraise=True,
+    )
     async def _dispatch(
         self, provider_name: str, system_prompt: str, user_prompt: str, max_tokens: int
     ) -> AICompletion:
