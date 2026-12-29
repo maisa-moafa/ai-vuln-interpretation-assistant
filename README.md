@@ -1,7 +1,7 @@
 # AI-Powered Security Vulnerability Interpretation Assistant
 
 A working, full-stack implementation of the system described in the graduation
-report *"AI-Powered Security Vulnerability Interpretation Assistant"* (Maisa Moafa , Jana
+report *"AI-Powered Security Vulnerability Interpretation Assistant"* (Maisa Moafa, Jana
 Faqihi, Shahad Bahkali — 2026). This is not a mockup: every
 functional requirement in the report (FR-01 through FR-10) is backed by real
 code — a live connection to the NIST NVD REST API v2, a real LLM call to
